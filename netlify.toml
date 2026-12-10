@@ -6,6 +6,19 @@
 [functions]
   node_bundler = "none"
 
+# L'ancienne adresse Netlify renvoie vers le nom de domaine officiel
+[[redirects]]
+  from = "https://mwanama-shneider.netlify.app/*"
+  to = "https://mwanama-schneider.fr/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "http://mwanama-shneider.netlify.app/*"
+  to = "https://mwanama-schneider.fr/:splat"
+  status = 301
+  force = true
+
 [[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/api/api/:splat"
