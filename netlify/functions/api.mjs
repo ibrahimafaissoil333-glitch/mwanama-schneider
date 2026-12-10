@@ -5400,11 +5400,24 @@ function conn() {
   }
   return sql;
 }
-async function q(text, params = []) {
+async function rawq(text, params = []) {
   if (globalThis.__PG__) return (await globalThis.__PG__.query(text, params)).rows;
   return await conn().query(text, params);
 }
+var __schema = null;
+function ensureSchema() {
+  if (!__schema) __schema = rawq(`ALTER TABLE products ADD COLUMN IF NOT EXISTS extra_cats integer[] NOT NULL DEFAULT '{}'`).catch((e) => {
+    __schema = null;
+    throw e;
+  });
+  return __schema;
+}
+async function q(text, params = []) {
+  await ensureSchema();
+  return await rawq(text, params);
+}
 async function tx(list) {
+  await ensureSchema();
   if (globalThis.__PG__) {
     return await globalThis.__PG__.transaction(async (t) => {
       const out = [];
@@ -5441,7 +5454,9 @@ async function categories() {
   return await q(`SELECT id, name, position FROM categories ORDER BY position, id`);
 }
 async function products({ onlyVisible }) {
-  const rows = await q(`SELECT p.id, p.name, p.local, c.name AS cat, p.category_id AS "catId", p.description, p.ingredients, p.allergens, p.keep,
+  const rows = await q(`SELECT p.id, p.name, p.local, c.name AS cat, p.category_id AS "catId",
+      COALESCE((SELECT json_agg(json_build_object('id', c2.id, 'name', c2.name) ORDER BY c2.position, c2.id) FROM categories c2 WHERE c2.id = ANY(p.extra_cats) AND c2.id <> p.category_id), '[]'::json) AS extra,
+      p.description, p.ingredients, p.allergens, p.keep,
       p.days, p.art, p.c1, p.c2, p.image_url, p.visible, p.featured, p.promo,
       COALESCE((SELECT json_agg(json_build_object('id', f.id::text, 'label', f.label, 'price', f.price, 'old', f.old_price, 'stock', f.stock) ORDER BY f.position, f.label)
         FROM formats f WHERE f.product_id = p.id), '[]'::json) AS formats
@@ -5454,6 +5469,8 @@ async function products({ onlyVisible }) {
     local: r.local,
     cat: r.cat || "",
     catId: r.catId,
+    cats: [...new Set([r.cat, ...(typeof r.extra === "string" ? JSON.parse(r.extra) : r.extra || []).map((c) => c.name)].filter(Boolean))],
+    catIds: [...new Set([r.catId, ...(typeof r.extra === "string" ? JSON.parse(r.extra) : r.extra || []).map((c) => c.id)].filter((x) => x != null))],
     desc: r.description,
     ingr: r.ingredients,
     allerg: r.allergens,
@@ -5884,9 +5901,14 @@ async function action(req, res) {
     case "product.save": {
       const p = b2.product || {};
       const name = str(p.name, 80, { required: true, label: "Nom" });
+      const catNames = [...new Set((Array.isArray(p.cats) && p.cats.length ? p.cats : [p.cat]).slice(0, 10).map((c) => str(c, 60, { label: "Cat\xE9gorie" })).filter(Boolean))];
+      if (!catNames.length) throw new HttpError(400, "Choisissez au moins une cat\xE9gorie");
+      const catIdList = [];
+      for (const c of catNames) catIdList.push(await catId(c));
+      const extraCats = catIdList.slice(1);
       const fields = [
         str(p.local, 120, { label: "Sous-titre" }),
-        await catId(str(p.cat, 60, { required: true, label: "Cat\xE9gorie" })),
+        catIdList[0],
         str(p.desc, 1500, { label: "Description" }),
         str(p.ingr, 500, { label: "Ingr\xE9dients" }),
         str(p.allerg, 300, { label: "Allerg\xE8nes" }),
@@ -5917,13 +5939,13 @@ async function action(req, res) {
         const ex = await q(`SELECT 1 FROM products WHERE id = $1`, [id]);
         if (!ex.length) throw new HttpError(404, "Produit introuvable");
         list.push([`UPDATE products SET name=$2, local=$3, category_id=$4, description=$5, ingredients=$6, allergens=$7, keep=$8, days=$9, art=$10, c1=$11, c2=$12,
-          visible=$13, promo=$14, featured=$15, image_url=$16, updated_at=now() WHERE id=$1`, [id, name, ...fields, photo]]);
+          visible=$13, promo=$14, featured=$15, image_url=$16, extra_cats=$17::int[], updated_at=now() WHERE id=$1`, [id, name, ...fields, photo, extraCats]]);
       } else {
         id = slug(name);
         let n = 1;
         while ((await q(`SELECT 1 FROM products WHERE id = $1`, [id])).length) id = `${slug(name)}-${++n}`;
-        list.push([`INSERT INTO products(id, name, local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, visible, promo, featured, image_url, position)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,(SELECT COALESCE(max(position),0)+1 FROM products))`, [id, name, ...fields, photo]]);
+        list.push([`INSERT INTO products(id, name, local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, visible, promo, featured, image_url, extra_cats, position)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::int[],(SELECT COALESCE(max(position),0)+1 FROM products))`, [id, name, ...fields, photo, extraCats]]);
       }
       const keep = formats.filter((f) => f.id).map((f) => f.id);
       list.push([`DELETE FROM formats WHERE product_id = $1 AND NOT (id = ANY($2::uuid[]))`, [id, keep]]);
@@ -5944,8 +5966,8 @@ async function action(req, res) {
       let id = slug(rows[0].name + " copie"), n = 1;
       while ((await q(`SELECT 1 FROM products WHERE id = $1`, [id])).length) id = `${slug(rows[0].name + " copie")}-${++n}`;
       await tx([
-        [`INSERT INTO products(id, name, local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, image_url, visible, featured, promo, position)
-          SELECT $2, name || ' (copie)', local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, image_url, false, false, promo, position + 1 FROM products WHERE id = $1`, [src, id]],
+        [`INSERT INTO products(id, name, local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, image_url, visible, featured, promo, extra_cats, position)
+          SELECT $2, name || ' (copie)', local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, image_url, false, false, promo, extra_cats, position + 1 FROM products WHERE id = $1`, [src, id]],
         [`INSERT INTO formats(product_id, label, price, old_price, stock, position) SELECT $2, label, price, old_price, stock, position FROM formats WHERE product_id = $1`, [src, id]]
       ]);
       return ok(res, { id });
@@ -5993,8 +6015,11 @@ async function action(req, res) {
     case "category.delete": {
       const id = int(b2.id, 1, 1e9);
       const used = await q(`SELECT count(*)::int AS n FROM products WHERE category_id = $1`, [id]);
-      if (used[0].n) throw new HttpError(400, "D\xE9placez d'abord les produits de cette cat\xE9gorie");
-      await q(`DELETE FROM categories WHERE id = $1`, [id]);
+      if (used[0].n) throw new HttpError(400, "Cette cat\xE9gorie est la cat\xE9gorie principale de certains produits : changez-la d'abord");
+      await tx([
+        [`UPDATE products SET extra_cats = array_remove(extra_cats, $1::int) WHERE $1::int = ANY(extra_cats)`, [id]],
+        [`DELETE FROM categories WHERE id = $1`, [id]]
+      ]);
       return ok(res);
     }
     case "hours.set": {

@@ -464,8 +464,8 @@ function renderShop(){const now=service(),sv=ctx(),vis=S.products.filter(p=>p.vi
   $('slides').innerHTML=feat.map(p=>{const off=maxOff(p),av=availOn(p,sv.dow);return`<div class="slide"><div class="tx"><span class="pillw">${av&&sv.open?`Au menu ${sv.long.toLowerCase()}`:`Prochainement · ${nextDay(p,sv.dow)||'bientôt'}`}</span><div class="big">${esc(p.name)}</div><div class="big2">${esc(p.local)}</div><div class="script">${p.promo&&off?`En promo -${off} %`:'Fait maison'}</div><p>${esc(p.desc)}</p><button class="go" data-p="${esc(p.id)}">Commander <span aria-hidden="true">→</span></button></div><div class="ill">${big(p)}</div></div>`}).join('');
   $('dots').innerHTML=feat.map((p,i)=>`<button data-dot="${i}" aria-label="Diapositive ${i+1}" aria-current="${i===0}"></button>`).join('');
   /* categories */
-  const cats=S.cats;
-  const C=[['Tout',art(vis[0]||S.products[0])],...cats.map(c=>{const p=vis.find(x=>x.cat===c);return[c,p?art(p):ico('i-tag','var(--orange)')]}),['Promos',ico('i-tag','var(--red)')],['Favoris',ico('i-heart','var(--red)')]];
+  const cats=S.cats;const pcats=p=>(p.cats&&p.cats.length?p.cats:[p.cat]);
+  const C=[['Tout',art(vis[0]||S.products[0])],...cats.map(c=>{const p=vis.find(x=>x.cat===c)||vis.find(x=>pcats(x).includes(c));return[c,p?art(p):ico('i-tag','var(--orange)')]}),['Promos',ico('i-tag','var(--red)')],['Favoris',ico('i-heart','var(--red)')]];
   $('cats').innerHTML=C.map(([k,i])=>`<button class="cat" data-chip="${esc(k)}" aria-pressed="${k===filter}"><span class="c">${i}</span>${esc(k)}</button>`).join('');
   /* popular */
   const pop=[...(dayP.length?dayP:vis)].sort((a,b)=>(stateOf(b,sv).ok-stateOf(a,sv).ok)||((b.feat?1:0)-(a.feat?1:0))||(maxOff(b)-maxOff(a))).slice(0,4);
@@ -477,7 +477,7 @@ function renderShop(){const now=service(),sv=ctx(),vis=S.products.filter(p=>p.vi
   /* catalogue */
   const onDay=p=>sv.open&&availOn(p,sv.dow);
   const qn=norm(query.trim());
-  let list=vis.filter(p=>(qn?(norm(p.name+' '+p.local).includes(qn)):true)&&(qn||(filter==='Tout'&&onDay(p))||(filter===p.cat&&onDay(p))||filter==='Catalogue'||(filter==='Promos'&&isPromo(p))||(filter==='Favoris'&&isFav(p.id))));
+  let list=vis.filter(p=>(qn?(norm(p.name+' '+p.local).includes(qn)):true)&&(qn||(filter==='Tout'&&onDay(p))||((p.cats&&p.cats.length?p.cats:[p.cat]).includes(filter)&&onDay(p))||filter==='Catalogue'||(filter==='Promos'&&isPromo(p))||(filter==='Favoris'&&isFav(p.id))));
   if(sortDir)list.sort((a,b)=>sortDir*(minF(a).price-minF(b).price));
   $('cattitle').textContent=qn?`Résultats pour « ${query.trim()} »`:filter==='Tout'?`Au menu ${sv.long.toLowerCase()}`:filter==='Catalogue'?'Tout le catalogue':filter==='Promos'?'En promotion':filter==='Favoris'?'Mes favoris':`${filter} · ${sv.long.toLowerCase()}`;
   $('backbtn').style.display=(qn||filter!=='Tout')?'':'none';
@@ -606,7 +606,7 @@ let sgAct=-1,sgList=[];
 function hl(t,q){const i=norm(t).indexOf(q);return i<0?esc(t):esc(t.slice(0,i))+'<mark>'+esc(t.slice(i,i+q.length))+'</mark>'+esc(t.slice(i+q.length))}
 function suggest(){const raw=$('q').value.trim(),q=norm(raw),box=$('sugg');
   if(q.length<3){box.classList.remove('on');$('q').setAttribute('aria-expanded','false');sgList=[];return}
-  const sc=p=>{const n=norm(p.name),l=norm(p.local);return n.startsWith(q)?0:n.split(/[\s'-]+/).some(w=>w.startsWith(q))?1:n.includes(q)?2:l.includes(q)||norm(p.cat).includes(q)?3:9};
+  const sc=p=>{const n=norm(p.name),l=norm(p.local);return n.startsWith(q)?0:n.split(/[\s'-]+/).some(w=>w.startsWith(q))?1:n.includes(q)?2:l.includes(q)||norm((p.cats||[p.cat]).join(' ')).includes(q)?3:9};
   sgList=S.products.filter(p=>p.visible&&sc(p)<9).sort((a,b)=>sc(a)-sc(b)).slice(0,6);sgAct=-1;
   const sv=ctx();
   box.innerHTML=sgList.length?sgList.map((p,i)=>{const m=minF(p);return`<button class="sg" role="option" data-p="${esc(p.id)}" data-sg="${i}"><span class="pic">${big(p)}</span><span>${hl(p.name,q)}<small>${hl(p.local,q)}</small></span><strong>${eur(m.price)}</strong></button>`}).join('')+`<button class="sg" data-sgall style="grid-template-columns:1fr;color:var(--red);font-weight:600">Voir tous les résultats pour « ${esc(raw)} »</button>`:`<div class="sgnone">Aucun produit ne commence par « ${esc(raw)} ».</div>`;
