@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /gerant
 
-Sitemap: https://mwanama-shneider.fr/sitemap.xml
+Sitemap: https://mwanama-schneider.fr/sitemap.xml
