@@ -328,6 +328,9 @@ td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .gdots button{width:8px;height:8px;border-radius:999px;border:0;background:#fff9;padding:0;box-shadow:0 1px 3px #0004;transition:width .2s}
 .gdots button[aria-current=true]{width:22px;background:#fff}
 @media(max-width:600px){.gnav{display:none}}
+.contb{width:100%;margin:0 0 12px;justify-content:center}
+.vhelp{font-size:12.5px;color:var(--mut);margin:8px 0 0}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -538,9 +541,9 @@ function openSide(title,html,wide){pushOv();$('side').classList.toggle('wide',!!
 let lastLink=null;
 function renderCart(){const b=$('cartbody');S.cart=S.cart.filter(findL);if(!S.cart.length)S.cartDay=null;
   if(lastLink){b.innerHTML=`<div class="notif"><b>Commande ${esc(lastLink.num)} prête</b><br>Appuyez sur le bouton vert : WhatsApp s'ouvre avec votre commande déjà écrite, il ne reste qu'à l'envoyer.</div><a class="wa" href="${lastLink.url||'#'}" target="_blank" rel="noopener">1. Envoyer la commande sur WhatsApp</a><p style="font-weight:600;margin:18px 0 8px">Votre bon de commande avec photos</p>${lastLink.card?`<img src="${lastLink.card}" alt="Bon de commande ${esc(lastLink.num)} avec les photos des articles" style="width:100%;border-radius:16px;box-shadow:var(--sh);display:block">`:'<div class="notif">Préparation de l\'image…</div>'}<button class="btn" style="width:100%;margin-top:10px" data-shareimg ${lastLink.card?'':'disabled'}>2. Envoyer aussi le bon avec les photos</button><p class="sample" style="margin-top:6px">Le téléphone propose WhatsApp : choisissez la conversation ${esc(S.settings.name)}.</p><p style="font-weight:600;margin:18px 0 8px">Aperçu du message</p><pre class="msg">${esc(lastLink.msg)}</pre><div class="actions"><button class="btn ghost" data-copy>Copier le message</button><button class="btn ghost" data-new>Nouvelle commande</button></div>`;return}
-  if(!S.cart.length){b.innerHTML='<div class="notif">Votre panier est vide.<br><span style="color:var(--mut)">Touchez le bouton + d\'un gâteau ou d\'une sauce.</span></div>';return}
+  if(!S.cart.length){b.innerHTML='<div class="notif">Votre panier est vide.<br><span style="color:var(--mut)">Touchez le bouton + d\'un gâteau ou d\'une sauce.</span></div><button type="button" class="btn contb" data-close>Voir les produits</button>';return}
   const{t,s}=cartTotal(),sv=cartCtx();
-  b.innerHTML=`<div class="cartday">Commande pour ${sv.long.toLowerCase()}</div>`+S.cart.map((l,i)=>{const{p,fm}=findL(l);return`<div class="line"><span class="pic">${big(p)}</span><div><b style="font-size:14px">${esc(p.name)}</b><div style="font-size:12px;color:var(--mut)">${esc(fm.label)} · ${eur(fm.price)}</div><span class="step"><button data-cq="${i}" data-d="-1" aria-label="Moins">−</button><span>${l.q}</span><button data-cq="${i}" data-d="1" aria-label="Plus">+</button></span></div><strong style="white-space:nowrap">${eur(fm.price*l.q)}</strong></div>`}).join('')+
+  b.innerHTML=`<button type="button" class="btn ghost contb" data-close>← Continuer mes achats</button><div class="cartday">Commande pour ${sv.long.toLowerCase()}</div>`+S.cart.map((l,i)=>{const{p,fm}=findL(l);return`<div class="line"><span class="pic">${big(p)}</span><div><b style="font-size:14px">${esc(p.name)}</b><div style="font-size:12px;color:var(--mut)">${esc(fm.label)} · ${eur(fm.price)}</div><span class="step"><button data-cq="${i}" data-d="-1" aria-label="Moins">−</button><span>${l.q}</span><button data-cq="${i}" data-d="1" aria-label="Plus">+</button></span></div><strong style="white-space:nowrap">${eur(fm.price*l.q)}</strong></div>`}).join('')+
   `${s?`<div class="save" style="margin-top:6px"><span>Vous économisez</span><span>${eur(s)}</span></div>`:''}<div class="tot"><span>Total</span><span>${eur(t)}</span></div>
   <p class="reqnote"><span class="req">*</span> Champs obligatoires pour passer commande</p><form id="co" novalidate><input id="cweb" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px"><div class="field"><label for="cn">Prénom <span class="req" aria-hidden="true">*</span></label><input id="cn" required aria-required="true" autocomplete="given-name" placeholder="Votre prénom"></div>
   <div class="field"><label for="cp">Téléphone (WhatsApp) <span class="req" aria-hidden="true">*</span></label><input id="cp" required aria-required="true" type="tel" autocomplete="tel" placeholder="06 12 34 56 78"></div>
@@ -549,7 +552,7 @@ function renderCart(){const b=$('cartbody');S.cart=S.cart.filter(findL);if(!S.ca
   <div class="field"><label for="cs">Créneau souhaité <span class="req" aria-hidden="true">*</span></label><select id="cs" required>${slots(sv).map(x=>`<option>${x}</option>`).join('')}</select></div>
   <div class="field"><label for="cnote">Remarque <span style="color:var(--mut);font-weight:400">(facultatif)</span></label><textarea id="cnote" rows="2" placeholder="Ex. : sans piment, pour un anniversaire"></textarea></div>
   <label class="check"><input type="checkbox" id="cok" checked> <span>J'accepte de recevoir les plats du jour et les promotions par WhatsApp. Désinscription possible à tout moment.</span></label>
-  <button class="wa" type="submit">Commander sur WhatsApp · ${eur(t)}</button></form>`}
+  <button class="wa" type="submit">Commander sur WhatsApp · ${eur(t)}</button></form><button type="button" class="btn ghost contb" data-close style="margin-top:10px">← Ajouter d'autres articles</button><p class="vhelp" style="text-align:center">Votre panier reste enregistré sur cet appareil, même si vous fermez le site.</p>`}
 function slots(sv){const h=hoursAt(sv.off),out=[];for(let m=mins(h.from)+60;m<=mins(h.to);m+=60){const d=new Date();if(sv.today&&m<d.getHours()*60+d.getMinutes()+60)continue;out.push(`${sv.long} · ${Math.floor(m/60)}h`)}return out.length?out:['Dès que possible']}
 const waNum=p=>{let d=String(p).replace(/\D/g,'');if(d.length===10&&d[0]==='0')d='33'+d.slice(1);return d};
 async function checkout(e){e.preventDefault();const name=$('cn').value.trim(),phone=$('cp').value.trim(),deliv=$('cm').value==='Livraison',addr=($('caddr')||{value:''}).value.trim();document.querySelectorAll('#co .bad').forEach(x=>x.classList.remove('bad'));const miss=[];if(name.length<2)miss.push(['cn','votre prénom']);const dg=phone.replace(/\D/g,'');if(dg.length<9||dg.length>15)miss.push(['cp','un numéro de téléphone valide']);if(deliv&&addr.length<6)miss.push(['caddr','votre adresse de livraison']);if(miss.length){miss.forEach(([i])=>$(i).classList.add('bad'));$(miss[0][0]).focus();toast('Indiquez '+miss.map(m=>m[1]).join(', '));return}
@@ -711,8 +714,9 @@ ckLinks();if(!ckGet())setTimeout(()=>$('ck').classList.add('on'),600);
 let loaded=false;
 async function loadState(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error();const d=await r.json();
     Object.assign(S,{settings:d.settings,hours:d.hours,exc:d.exc,cats:d.cats,catIcons:d.catIcons||{},products:(d.products||[]).filter(p=>p.formats&&p.formats.length),reviews:d.reviews,news:d.news});
-    S.cart=S.cart.filter(l=>{const r2=findL(l);return r2&&r2.fm.stock>0});if(S.cart.length)S.cart.forEach(l=>{const r2=findL(l);if(r2&&l.q>r2.fm.stock)l.q=r2.fm.stock});save();
-    if(!loaded){loaded=true;selOff=service().off||0;wk=Math.floor((selOff+((new Date().getDay()+6)%7))/7);route()}else renderShop()}
+    S.cart=S.cart.filter(l=>{const r2=findL(l);return r2&&r2.fm.stock>0});if(S.cart.length)S.cart.forEach(l=>{const r2=findL(l);if(r2&&l.q>r2.fm.stock)l.q=r2.fm.stock});
+    if(S.cartDay&&offOf(S.cartDay)<0)S.cartDay=null;if(!S.cart.length)S.cartDay=null;save();
+    if(!loaded){const n=S.cart.reduce((a,l)=>a+l.q,0);if(n)setTimeout(()=>toast(`Votre panier vous attend : ${n} article${n>1?'s':''}`),900);loaded=true;selOff=service().off||0;wk=Math.floor((selOff+((new Date().getDay()+6)%7))/7);route()}else renderShop()}
   catch(e){if(!loaded)$('grid').innerHTML='<p style="grid-column:1/-1">Impossible de charger les produits. Vérifiez votre connexion puis rechargez la page.</p>'}}
 function route(){const h=location.hash;if(!h.startsWith('#p-'))closeAll();renderShop();if(h.startsWith('#p-')&&!$('modal').classList.contains('on'))openProduct(decodeURIComponent(h.slice(3)))}
 window.addEventListener('hashchange',route);
