@@ -5406,7 +5406,11 @@ async function rawq(text, params = []) {
 }
 var __schema = null;
 function ensureSchema() {
-  if (!__schema) __schema = rawq(`ALTER TABLE products ADD COLUMN IF NOT EXISTS extra_cats integer[] NOT NULL DEFAULT '{}'`).catch((e) => {
+  if (!__schema) __schema = (async () => {
+    await rawq(`ALTER TABLE products ADD COLUMN IF NOT EXISTS extra_cats integer[] NOT NULL DEFAULT '{}'`);
+    await rawq(`ALTER TABLE products ADD COLUMN IF NOT EXISTS extra_photos text[] NOT NULL DEFAULT '{}'`);
+    await rawq(`ALTER TABLE categories ADD COLUMN IF NOT EXISTS icon_url text`);
+  })().catch((e) => {
     __schema = null;
     throw e;
   });
@@ -5451,13 +5455,13 @@ async function exceptions(sinceDays = 1, untilDays = 120) {
   return rows.map((r) => ({ id: r.id, date: r.date, open: r.open, from: r.f, to: r.t, note: r.note }));
 }
 async function categories() {
-  return await q(`SELECT id, name, position FROM categories ORDER BY position, id`);
+  return await q(`SELECT id, name, position, icon_url AS icon FROM categories ORDER BY position, id`);
 }
 async function products({ onlyVisible }) {
   const rows = await q(`SELECT p.id, p.name, p.local, c.name AS cat, p.category_id AS "catId",
       COALESCE((SELECT json_agg(json_build_object('id', c2.id, 'name', c2.name) ORDER BY c2.position, c2.id) FROM categories c2 WHERE c2.id = ANY(p.extra_cats) AND c2.id <> p.category_id), '[]'::json) AS extra,
       p.description, p.ingredients, p.allergens, p.keep,
-      p.days, p.art, p.c1, p.c2, p.image_url, p.visible, p.featured, p.promo,
+      p.days, p.art, p.c1, p.c2, p.image_url, p.extra_photos, p.visible, p.featured, p.promo,
       COALESCE((SELECT json_agg(json_build_object('id', f.id::text, 'label', f.label, 'price', f.price, 'old', f.old_price, 'stock', f.stock) ORDER BY f.position, f.label)
         FROM formats f WHERE f.product_id = p.id), '[]'::json) AS formats
     FROM products p LEFT JOIN categories c ON c.id = p.category_id
@@ -5480,6 +5484,7 @@ async function products({ onlyVisible }) {
     c1: r.c1,
     c2: r.c2,
     photo: r.image_url || null,
+    photos: [r.image_url, ...(r.extra_photos || [])].filter(Boolean),
     visible: r.visible,
     feat: r.featured,
     promo: r.promo,
@@ -5531,6 +5536,7 @@ async function publicState() {
     hours: h2,
     exc,
     cats: cats.map((c) => c.name),
+    catIcons: Object.fromEntries(cats.filter((c) => c.icon).map((c) => [c.name, c.icon])),
     products: prods,
     reviews: revs,
     news: nws
@@ -5785,6 +5791,7 @@ var admin_default = handler(["GET", "POST"], async (req, res) => {
   if (op === "me") return send(res, 200, { admin: await isAdmin(req) });
   await requireAdmin(req);
   if (op === "data") return send(res, 200, await adminData());
+  if (op === "export") return send(res, 200, await exportData(query(req)));
   if (op === "action" && req.method === "POST") return action(req, res);
   throw new HttpError(404, "Op\xE9ration inconnue");
 });
@@ -5858,6 +5865,20 @@ async function adminData() {
     visits
   };
 }
+async function exportData(params) {
+  const d1 = /^\d{4}-\d{2}-\d{2}$/.test(params.get("from") || "") ? params.get("from") : "2000-01-01";
+  const d2 = /^\d{4}-\d{2}-\d{2}$/.test(params.get("to") || "") ? params.get("to") : "2100-01-01";
+  const [visits, orders, clients] = await Promise.all([
+    q(`SELECT to_char(at AT TIME ZONE ${TZ2}, 'YYYY-MM-DD') AS date, to_char(at AT TIME ZONE ${TZ2}, 'HH24:MI') AS time, kind, path, product_id, ref, device, visitor
+       FROM visits WHERE day >= $1::date AND day <= $2::date ORDER BY at LIMIT 50000`, [d1, d2]),
+    q(`SELECT o.number, to_char(o.created_at AT TIME ZONE ${TZ2}, 'YYYY-MM-DD HH24:MI') AS date, o.client_name, o.phone, o.mode, o.slot, o.status, o.total, o.note,
+        COALESCE((SELECT string_agg(l.qty || ' x ' || l.product_name || ' (' || l.format_label || ')', ', ' ORDER BY l.product_name) FROM order_lines l WHERE l.order_id = o.id), '') AS lines
+       FROM orders o WHERE (o.created_at AT TIME ZONE ${TZ2})::date BETWEEN $1::date AND $2::date ORDER BY o.created_at`, [d1, d2]),
+    q(`SELECT name, phone, email, consent, orders_count, to_char(created_at AT TIME ZONE ${TZ2}, 'YYYY-MM-DD') AS since,
+        to_char(COALESCE(last_order_at, created_at) AT TIME ZONE ${TZ2}, 'YYYY-MM-DD') AS last FROM clients ORDER BY created_at`)
+  ]);
+  return { from: d1, to: d2, visits, orders: orders.map((o) => ({ ...o, total: Number(o.total) })), clients };
+}
 async function visitStats() {
   const [byDay, totals, refs, devices, prods, pages] = await Promise.all([
     q(`SELECT to_char(d,'YYYY-MM-DD') AS day, COALESCE(v.visitors,0)::int AS visitors, COALESCE(v.views,0)::int AS views
@@ -5895,7 +5916,7 @@ async function catId(name) {
   return rows[0].id;
 }
 async function action(req, res) {
-  const b2 = await body(req, 25e5);
+  const b2 = await body(req, 55e5);
   const t = String(b2.type || "");
   switch (t) {
     case "product.save": {
@@ -5921,9 +5942,16 @@ async function action(req, res) {
         p.promo === true,
         p.feat === true
       ];
-      let photo = p.photo || null;
-      if (photo && String(photo).startsWith("data:")) photo = await saveImage(photo);
-      else if (photo && !/^\/api\/img\?id=([0-9a-f-]{36}|builtin-[\w-]+)$/.test(photo) && !/^https:\/\//.test(photo)) photo = null;
+      const okUrl = (u) => /^\/api\/img\?id=([0-9a-f-]{36}|builtin-[\w-]+)$/.test(u) || /^https:\/\//.test(u);
+      const rawPhotos = (Array.isArray(p.photos) ? p.photos : [p.photo]).filter(Boolean).slice(0, 4);
+      const photoList = [];
+      for (const ph of rawPhotos) {
+        const v2 = String(ph);
+        if (v2.startsWith("data:")) photoList.push(await saveImage(v2));
+        else if (okUrl(v2)) photoList.push(v2);
+      }
+      const photo = photoList[0] || null;
+      const extraPhotos = photoList.slice(1);
       const formats = (Array.isArray(p.formats) ? p.formats : []).slice(0, 12).map((f, i) => ({
         id: UUID.test(String(f.id)) ? f.id : null,
         label: str(f.label, 60, { required: true, label: "Format" }),
@@ -5939,13 +5967,13 @@ async function action(req, res) {
         const ex = await q(`SELECT 1 FROM products WHERE id = $1`, [id]);
         if (!ex.length) throw new HttpError(404, "Produit introuvable");
         list.push([`UPDATE products SET name=$2, local=$3, category_id=$4, description=$5, ingredients=$6, allergens=$7, keep=$8, days=$9, art=$10, c1=$11, c2=$12,
-          visible=$13, promo=$14, featured=$15, image_url=$16, extra_cats=$17::int[], updated_at=now() WHERE id=$1`, [id, name, ...fields, photo, extraCats]]);
+          visible=$13, promo=$14, featured=$15, image_url=$16, extra_cats=$17::int[], extra_photos=$18::text[], updated_at=now() WHERE id=$1`, [id, name, ...fields, photo, extraCats, extraPhotos]]);
       } else {
         id = slug(name);
         let n = 1;
         while ((await q(`SELECT 1 FROM products WHERE id = $1`, [id])).length) id = `${slug(name)}-${++n}`;
-        list.push([`INSERT INTO products(id, name, local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, visible, promo, featured, image_url, extra_cats, position)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::int[],(SELECT COALESCE(max(position),0)+1 FROM products))`, [id, name, ...fields, photo, extraCats]]);
+        list.push([`INSERT INTO products(id, name, local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, visible, promo, featured, image_url, extra_cats, extra_photos, position)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::int[],$18::text[],(SELECT COALESCE(max(position),0)+1 FROM products))`, [id, name, ...fields, photo, extraCats, extraPhotos]]);
       }
       const keep = formats.filter((f) => f.id).map((f) => f.id);
       list.push([`DELETE FROM formats WHERE product_id = $1 AND NOT (id = ANY($2::uuid[]))`, [id, keep]]);
@@ -5966,8 +5994,8 @@ async function action(req, res) {
       let id = slug(rows[0].name + " copie"), n = 1;
       while ((await q(`SELECT 1 FROM products WHERE id = $1`, [id])).length) id = `${slug(rows[0].name + " copie")}-${++n}`;
       await tx([
-        [`INSERT INTO products(id, name, local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, image_url, visible, featured, promo, extra_cats, position)
-          SELECT $2, name || ' (copie)', local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, image_url, false, false, promo, extra_cats, position + 1 FROM products WHERE id = $1`, [src, id]],
+        [`INSERT INTO products(id, name, local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, image_url, visible, featured, promo, extra_cats, extra_photos, position)
+          SELECT $2, name || ' (copie)', local, category_id, description, ingredients, allergens, keep, days, art, c1, c2, image_url, false, false, promo, extra_cats, extra_photos, position + 1 FROM products WHERE id = $1`, [src, id]],
         [`INSERT INTO formats(product_id, label, price, old_price, stock, position) SELECT $2, label, price, old_price, stock, position FROM formats WHERE product_id = $1`, [src, id]]
       ]);
       return ok(res, { id });
@@ -6126,6 +6154,37 @@ async function action(req, res) {
       if (next.length < 8) throw new HttpError(400, "Le nouveau code doit faire au moins 8 caract\xE8res");
       await q(`UPDATE settings SET value = $1::jsonb, updated_at = now() WHERE key = 'admin'`, [JSON.stringify({ password: hashPassword(next), must_change: false })]);
       return ok(res);
+    }
+    case "category.icon": {
+      const id = int(b2.id, 1, 1e9);
+      let icon = null;
+      if (b2.image) icon = await saveImage(String(b2.image));
+      await q(`UPDATE categories SET icon_url = $2 WHERE id = $1`, [id, icon]);
+      return ok(res);
+    }
+    case "visits.delete": {
+      const mode = String(b2.mode || "");
+      const ts = (v2, label) => {
+        const s2 = String(v2 || "");
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s2)) throw new HttpError(400, `${label} invalide`);
+        return s2;
+      };
+      let rows;
+      if (mode === "all") rows = await q(`WITH d AS (DELETE FROM visits RETURNING 1) SELECT count(*)::int AS n FROM d`);
+      else if (mode === "visitor") {
+        const day = String(b2.day || "");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new HttpError(400, "Jour invalide");
+        rows = await q(`WITH d AS (DELETE FROM visits WHERE visitor = $1 AND day = $2::date RETURNING 1) SELECT count(*)::int AS n FROM d`, [str(b2.visitor, 80, { required: true }), day]);
+      } else if (mode === "range") {
+        const from = ts(b2.from, "D\xE9but"), to = ts(b2.to, "Fin");
+        if (to <= from) throw new HttpError(400, "La fin doit \xEAtre apr\xE8s le d\xE9but");
+        rows = await q(`WITH d AS (DELETE FROM visits WHERE at >= ($1::timestamp AT TIME ZONE ${TZ2}) AND at < ($2::timestamp AT TIME ZONE ${TZ2}) RETURNING 1) SELECT count(*)::int AS n FROM d`, [from, to]);
+      } else if (mode === "before") {
+        const to = ts(b2.to, "Date");
+        rows = await q(`WITH d AS (DELETE FROM visits WHERE at < ($1::timestamp AT TIME ZONE ${TZ2}) RETURNING 1) SELECT count(*)::int AS n FROM d`, [to]);
+      } else throw new HttpError(400, "Choix invalide");
+      const n = rows[0]?.n || 0;
+      return ok(res, { msg: `${n} visite${n > 1 ? "s" : ""} supprim\xE9e${n > 1 ? "s" : ""}` });
     }
     case "visits.purge":
       await q(`DELETE FROM visits WHERE day < (now() AT TIME ZONE ${TZ2})::date - 395`);
